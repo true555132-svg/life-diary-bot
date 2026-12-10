@@ -1,19 +1,20 @@
 """
-生活紀錄 LINE Bot
-- 文字/圖片都存進 Postgres (diary_entries)
-- 被動分析：訊息含「分析/總結/建議/整理/回顧」等關鍵字時，立即回覆 AI 摘要+建議
+靈感紀錄 LINE Bot
+- 文字/連結/圖片/影片都存進 Postgres (diary_entries)
+- 被動分析：整則訊息是指令（例如「復盤」「整理今天」「分析這週」）才回覆 AI 復盤
 - 主動分析：APScheduler 每天/每週定時 push 摘要給所有曾互動過的使用者
 """
-import os, time, threading, json
+import os, re, time, threading, json
 from flask import Flask, request, abort, jsonify, render_template_string
 
 from linebot.v3 import WebhookHandler
 from linebot.v3.exceptions import InvalidSignatureError
-from linebot.v3.messaging import Configuration, ApiClient, MessagingApi, ReplyMessageRequest, PushMessageRequest, TextMessage
-from linebot.v3.webhooks import MessageEvent, TextMessageContent, ImageMessageContent
+from linebot.v3.messaging import Configuration, ApiClient, MessagingApi, ReplyMessageRequest, PushMessageRequest, TextMessage, QuickReply, QuickReplyItem, PostbackAction
+from linebot.v3.webhooks import MessageEvent, TextMessageContent, ImageMessageContent, VideoMessageContent, PostbackEvent
 
 import db
 import analyzer
+import links
 
 app = Flask(__name__)
 
@@ -30,7 +31,10 @@ handler = WebhookHandler(LINE_CHANNEL_SECRET)
 
 db.init_db()
 
-ANALYZE_KEYWORDS = ["分析", "總結", "建議", "整理", "回顧", "幫我看", "幫我看看"]
+# 整則訊息是指令才分析；平常聊天提到「建議」「整理」一律照常記錄
+_WHEN = r"(今天|今日|本日|這週|本週|這周|本周|七天|一週|一周|上週|上周|這個月|本月|三十天|30天)"
+ANALYZE_COMMAND = re.compile(
+    rf"^(幫我)?{_WHEN}?(的)?(幫我)?(分析|總結|建議|整理|回顧|復盤|覆盤|富盤|看看|看一下)(一下)?(的)?{_WHEN}?[。！!？?~～ ]*$")
 PERIOD_KEYWORDS = [
     (["今天", "今日", "本日"], 1, "今天"),
     (["這週", "本週", "這周", "本周", "七天", "一週", "一周"], 7, "這週"),
@@ -80,14 +84,71 @@ def detect_period(text: str):
 
 
 def is_analyze_command(text: str) -> bool:
-    return any(k in text for k in ANALYZE_KEYWORDS)
+    return bool(ANALYZE_COMMAND.match(text.strip()))
 
 
-def reply_text(reply_token: str, text: str):
+def reply_text(reply_token: str, text: str, buttons: list = None):
+    """buttons：[(按鈕文字, postback 資料)]，LINE 最多 13 顆、文字 20 字。"""
+    quick = QuickReply(items=[QuickReplyItem(action=PostbackAction(label=label[:20], data=data, display_text=label[:20]))
+                              for label, data in buttons[:13]]) if buttons else None
     with ApiClient(configuration) as api_client:
         MessagingApi(api_client).reply_message(
-            ReplyMessageRequest(reply_token=reply_token, messages=[TextMessage(text=text)])
+            ReplyMessageRequest(reply_token=reply_token, messages=[TextMessage(text=text[:5000], quick_reply=quick)])
         )
+
+
+MENU_COMMAND = re.compile(r"^(清單|目錄|選單|分類|我的紀錄|看清單)$")
+
+
+def after_save(reply_token: str, entry_id, category: str, title: str):
+    buttons = [("分析這則", f"a:{entry_id}"), ("改分類", f"c:{entry_id}")] if entry_id else []
+    reply_text(reply_token, f"已存到【{category}】\n{title}", buttons + [("看清單", "menu")])
+
+
+def show_menu(reply_token: str, key: str):
+    counts = db.count_by_category(key)
+    names = [c for c in analyzer.CATEGORIES + ["未分類"] if counts.get(c)]
+    if not names:
+        reply_text(reply_token, "還沒有任何紀錄。直接傳文字、截圖或連結給我就會存起來。")
+        return
+    text = "目前紀錄（點分類看內容）\n" + "\n".join(f"{c}：{counts[c]} 則" for c in names)
+    reply_text(reply_token, text, [(f"{c} {counts[c]}", f"l:{c}") for c in names] + [("今天復盤", "rv:1"), ("本週復盤", "rv:7")])
+
+
+def show_list(reply_token: str, key: str, category: str):
+    rows = db.list_by_category(key, category)
+    lines, buttons = [f"【{category}】最近 {len(rows)} 則"], []
+    for i, r in enumerate(rows, 1):
+        day = time.strftime("%m/%d", time.gmtime(r["created_at"].timestamp() + TZ_OFFSET_HOURS * 3600))
+        lines.append(f"{i}. {day} {r['title'] or ' '.join(r['content'].split())[:30]}")
+        buttons.append((f"分析 {i}", f"a:{r['id']}"))
+    reply_text(reply_token, "\n".join(lines), buttons + [("回分類", "menu")])
+
+
+@handler.add(PostbackEvent)
+def handle_postback(event):
+    key = get_record_key(event)
+    action, _, arg = event.postback.data.partition(":")
+    if action == "menu":
+        return show_menu(event.reply_token, key)
+    if action == "l":
+        return show_list(event.reply_token, key, arg)
+    if action == "rv" and arg in ("1", "7"):
+        entries = enrich_entries(db.get_entries(key, int(arg)))
+        return reply_text(event.reply_token, analyzer.analyze(entries, "今天" if arg == "1" else "這週"))
+    entry_id, _, category = arg.partition(":")
+    entry = db.get_entry(key, int(entry_id)) if entry_id.isdigit() else None
+    if not entry:
+        return reply_text(event.reply_token, "找不到這則紀錄。")
+    if action == "a":
+        entry = enrich_entries([entry])[0]
+        return reply_text(event.reply_token, analyzer.analyze_one(entry), [("看清單", "menu")])
+    if action == "c":
+        return reply_text(event.reply_token, f"「{entry['title'] or '這則'}」要改到哪一類？",
+                          [(c, f"s:{entry_id}:{c}") for c in analyzer.CATEGORIES])
+    if action == "s" and category in analyzer.CATEGORIES:
+        db.set_category(key, entry["id"], category)
+        return reply_text(event.reply_token, f"已改到【{category}】", [("分析這則", f"a:{entry_id}"), ("看清單", "menu")])
 
 
 def push_text(user_id: str, text: str):
@@ -143,6 +204,17 @@ def enrich_image_entries(entries: list) -> list:
     return entries
 
 
+def enrich_entries(entries: list) -> list:
+    """復盤前補上圖片重點和網頁摘要，寫回資料庫，下次不用重做。"""
+    for e in enrich_image_entries(entries):
+        if e["entry_type"] == "text" and "http" in e["content"]:
+            content = links.enrich(e["content"])
+            if content != e["content"]:
+                db.update_entry_content(e["id"], content, e["tags"], e["mood_score"])
+                e["content"] = content
+    return entries
+
+
 def check_keyword_alerts(user_id: str, text: str):
     for keyword, cfg in KEYWORD_ALERTS.items():
         if keyword not in text:
@@ -174,18 +246,24 @@ def handle_text(event):
     key = get_record_key(event)
     text = event.message.text.strip()
 
+    if MENU_COMMAND.match(text):
+        show_menu(event.reply_token, key)
+        return
+
     if is_analyze_command(text):
         days, label = detect_period(text)
-        entries = enrich_image_entries(db.get_entries(key, days))
+        entries = enrich_entries(db.get_entries(key, days))
         summary = analyzer.analyze(entries, label)
         reply_text(event.reply_token, summary)
         return
 
     sender = get_sender_name(event)
     content = f"[{sender}] {text}" if sender else text
-    db.insert_entry(key, "text", content=content)
+    content = links.enrich(content) if "http" in content else content
+    category, title, _ = analyzer.organize(text=content)
+    entry_id = db.insert_entry(key, "text", content=content, category=category, title=title)
     threading.Thread(target=check_keyword_alerts, args=(key, text), daemon=True).start()
-    reply_text(event.reply_token, "已記錄 📝")
+    after_save(event.reply_token, entry_id, category, title)
 
 
 @handler.add(MessageEvent, message=ImageMessageContent)
@@ -194,6 +272,7 @@ def handle_image(event):
     key = get_record_key(event)
     msg_id = event.message.id
     image_url = ""
+    data = b""
     try:
         dl_url = f"https://api-data.line.me/v2/bot/message/{msg_id}/content"
         req = urllib.request.Request(dl_url, headers={"Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"})
@@ -205,9 +284,20 @@ def handle_image(event):
         print(f"[Image Download Error] {e}")
 
     sender = get_sender_name(event)
-    content = f"[{sender}] [圖片]" if sender else "[圖片]"
-    db.insert_entry(key, "image", content=content, image_url=image_url)
-    reply_text(event.reply_token, "已記錄這張照片 📷")
+    prefix = f"[{sender}] " if sender else ""
+    category, title, notes = analyzer.organize(image=data) if data else ("其他", "圖片下載失敗", "")
+    # 沒讀到重點時保留 [圖片]，復盤前會再試一次
+    entry_id = db.insert_entry(key, "image", content=prefix + (notes or "[圖片]"), image_url=image_url,
+                               category=category, title=title)
+    after_save(event.reply_token, entry_id, category, title)
+
+
+@handler.add(MessageEvent, message=VideoMessageContent)
+def handle_video(event):
+    sender = get_sender_name(event)
+    entry_id = db.insert_entry(get_record_key(event), "video", content=f"[{sender}] [影片]" if sender else "[影片]",
+                               category="其他", title="影片（內容未分析）")
+    after_save(event.reply_token, entry_id, "其他", "影片內容不會分析，重點請打字補充")
 
 
 # ── 主動分析（排程） ──────────────────────────────────────
@@ -218,7 +308,7 @@ def run_scheduled_analysis(days: int, label: str, header: str):
         entries = db.get_entries(uid, days)
         if not entries:
             continue
-        entries = enrich_image_entries(entries)
+        entries = enrich_entries(entries)
         summary = analyzer.analyze(entries, label)
         try:
             push_text(uid, f"{header}\n\n{summary}")
@@ -227,11 +317,11 @@ def run_scheduled_analysis(days: int, label: str, header: str):
 
 
 def daily_job():
-    run_scheduled_analysis(1, "今天", "📅 每日小結")
+    run_scheduled_analysis(1, "今天", "🌙 今日復盤")
 
 
 def weekly_job():
-    run_scheduled_analysis(7, "這週", "🗒️ 本週回顧與建議")
+    run_scheduled_analysis(7, "這週", "🗒️ 本週復盤")
 
 
 def start_scheduler():
@@ -289,7 +379,7 @@ body{font-family:-apple-system,sans-serif;background:#f5f6f8;margin:0;padding:16
 </div>
 {% for e in entries %}
 <div class="entry">
-  <div class="entry-time">{{e.created_at}}</div>
+  <div class="entry-time">{{e.created_at}} <span class="tag-pill">{{e.category or "未分類"}}</span> {{e.title}}</div>
   <div class="entry-content">{{e.content}}</div>
   {% if e.image_url %}<img src="{{e.image_url}}">{% endif %}
   <div class="entry-meta">
@@ -332,7 +422,7 @@ def analyze_view(user_id):
         abort(403)
     days = int(request.args.get("days", 7))
     label = "這個月" if days >= 30 else ("今天" if days <= 1 else "最近七天")
-    entries = enrich_image_entries(db.get_entries(user_id, days))
+    entries = enrich_entries(db.get_entries(user_id, days))
     summary = analyzer.analyze(entries, label)
     return render_template_string(ANALYZE_HTML, summary=summary, label=label, user_id=user_id, admin_key=ADMIN_KEY)
 
@@ -371,7 +461,7 @@ def admin_overview():
 
 @app.route("/")
 def index():
-    return "Life Diary Bot is running."
+    return "Life Diary Bot is running. v3"
 
 
 if __name__ == "__main__":
