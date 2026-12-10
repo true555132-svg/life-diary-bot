@@ -2,7 +2,7 @@
 靈感紀錄 LINE Bot
 - 文字/連結/圖片/影片都存進 Postgres (diary_entries)
 - 被動分析：整則訊息是指令（例如「復盤」「整理今天」「分析這週」）才回覆 AI 復盤
-- 主動分析：APScheduler 每天/每週定時 push 摘要給所有曾互動過的使用者
+- 不主動推送（以下排程函式保留未啟用）：APScheduler 每天/每週定時 push 摘要給所有曾互動過的使用者
 """
 import os, re, time, threading, json, hashlib, hmac
 from urllib.parse import quote
@@ -279,7 +279,6 @@ def handle_text(event):
     content = links.enrich(content) if "http" in content else content
     category, title, _ = analyzer.organize(text=content)
     entry_id = db.insert_entry(key, "text", content=content, category=category, title=title)
-    threading.Thread(target=check_keyword_alerts, args=(key, text), daemon=True).start()
     after_save(event.reply_token, entry_id, category, title)
 
 
@@ -354,21 +353,7 @@ def start_scheduler():
         print(f"[Scheduler] failed to start: {e}")
 
 
-start_scheduler()
-
-
-@app.route("/cron/<job>", methods=["POST", "GET"])
-def cron_trigger(job):
-    """備援：若排程因服務重啟漏跑，可由外部 cron service 打這個 endpoint。"""
-    if request.args.get("key", "") != ADMIN_KEY:
-        abort(403)
-    if job == "daily":
-        threading.Thread(target=daily_job, daemon=True).start()
-    elif job == "weekly":
-        threading.Thread(target=weekly_job, daemon=True).start()
-    else:
-        abort(404)
-    return jsonify({"ok": True})
+# 使用者要求只收集、不主動推送（排程復盤和 /cron 已停用）；要分析時自己問
 
 
 # ── 自己的紀錄頁（簽章連結） ──────────────────────────
@@ -531,7 +516,7 @@ def admin_overview():
 
 @app.route("/")
 def index():
-    return "Life Diary Bot is running. v4"
+    return "Life Diary Bot is running. v5"
 
 
 if __name__ == "__main__":
