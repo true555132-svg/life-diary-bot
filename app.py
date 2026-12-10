@@ -4,7 +4,8 @@
 - 被動分析：整則訊息是指令（例如「復盤」「整理今天」「分析這週」）才回覆 AI 復盤
 - 主動分析：APScheduler 每天/每週定時 push 摘要給所有曾互動過的使用者
 """
-import os, re, time, threading, json
+import os, re, time, threading, json, hashlib, hmac
+from urllib.parse import quote
 from flask import Flask, request, abort, jsonify, render_template_string
 
 from linebot.v3 import WebhookHandler
@@ -15,6 +16,7 @@ from linebot.v3.webhooks import MessageEvent, TextMessageContent, ImageMessageCo
 import db
 import analyzer
 import links
+from datetime import datetime, timedelta, timezone
 
 app = Flask(__name__)
 
@@ -97,6 +99,20 @@ def reply_text(reply_token: str, text: str, buttons: list = None):
         )
 
 
+LINK_DAYS = 7
+BASE_URL = os.getenv("RENDER_EXTERNAL_URL", "https://life-diary-bot.onrender.com")
+
+
+def _sign(key: str, exp: int) -> str:
+    return hmac.new(LINE_CHANNEL_SECRET.encode(), f"my|{key}|{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def my_link(key: str) -> str:
+    """只能看這一本、7 天後失效的網頁連結，不需要管理密碼。"""
+    exp = int(time.time()) + LINK_DAYS * 86400
+    return f"{BASE_URL}/my/{quote(key)}?exp={exp}&sig={_sign(key, exp)}"
+
+
 MENU_COMMAND = re.compile(r"^(清單|目錄|選單|分類|我的紀錄|看清單)$")
 
 
@@ -112,6 +128,7 @@ def show_menu(reply_token: str, key: str):
         reply_text(reply_token, "還沒有任何紀錄。直接傳文字、截圖或連結給我就會存起來。")
         return
     text = "目前紀錄（點分類看內容）\n" + "\n".join(f"{c}：{counts[c]} 則" for c in names)
+    text += f"\n\n看全部和圖片（{LINK_DAYS} 天有效，轉傳等於分享內容）：\n{my_link(key)}"
     reply_text(reply_token, text, [(f"{c} {counts[c]}", f"l:{c}") for c in names] + [("今天復盤", "rv:1"), ("本週復盤", "rv:7")])
 
 
@@ -354,6 +371,59 @@ def cron_trigger(job):
     return jsonify({"ok": True})
 
 
+# ── 自己的紀錄頁（簽章連結） ──────────────────────────
+
+MY_HTML = """<!DOCTYPE html>
+<html lang="zh-TW"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>我的紀錄</title>
+<style>
+body{font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;background:#f5f6f8;margin:0 auto;max-width:720px;padding:16px;color:#1a1a1a}
+h1{font-size:20px;margin:0 0 12px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+nav a{background:#fff;border:1px solid #d5dbe3;border-radius:99px;padding:8px 14px;font-size:14px;color:#1a1a1a;text-decoration:none}
+nav a[aria-current]{background:#1b2b4b;border-color:#1b2b4b;color:#fff}
+article{background:#fff;border:1px solid #e3e7ed;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+small{color:#5f6b82}
+h2{font-size:16px;margin:4px 0}
+p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+img{max-width:100%;border-radius:8px;margin-top:8px}
+</style></head><body>
+<h1>我的紀錄</h1>
+<nav>{% for name, n in tabs %}<a href="{{base}}&cat={{name|urlencode}}" {% if name == cat %}aria-current="page"{% endif %}>{{name}} {{n}}</a>{% endfor %}</nav>
+{% for e in entries %}
+<article>
+  <small>{{e.day}}・{{e.category or "未分類"}}</small>
+  {% if e.title %}<h2>{{e.title}}</h2>{% endif %}
+  <p>{{e.content}}</p>
+  {% if e.image_url %}<img src="{{e.image_url}}" alt="{{e.title}}" loading="lazy">{% endif %}
+</article>
+{% else %}<p>這一類還沒有紀錄。</p>{% endfor %}
+</body></html>"""
+
+
+@app.route("/my/<key>")
+def my_entries(key):
+    exp, sig = request.args.get("exp", ""), request.args.get("sig", "")
+    if not (LINE_CHANNEL_SECRET and exp.isdigit() and int(exp) > time.time()
+            and hmac.compare_digest(sig.encode(), _sign(key, int(exp)).encode())):
+        return "連結失效了，回 LINE 打「清單」拿新的。", 403
+    entries = list(reversed(db.get_entries(key, 3650)))
+    for e in entries:
+        e["category"] = e.get("category") or "未分類"
+        e["day"] = datetime.fromisoformat(e["created_at"]).astimezone(timezone(timedelta(hours=TZ_OFFSET_HOURS))).strftime("%m/%d %H:%M")
+    counts = {}
+    for e in entries:
+        counts[e["category"]] = counts.get(e["category"], 0) + 1
+    tabs = [("全部", len(entries))] + [(c, counts[c]) for c in analyzer.CATEGORIES + ["未分類"] if counts.get(c)]
+    cat = request.args.get("cat", "全部")
+    shown = [e for e in entries if cat in ("全部", e["category"])][:200]
+    return render_template_string(MY_HTML, entries=shown, tabs=tabs, cat=cat,
+                                  base=f"/my/{quote(key)}?exp={exp}&sig={sig}")
+
+
 # ── 簡單檢視頁 ─────────────────────────────────────────────
 
 VIEW_HTML = """<!DOCTYPE html>
@@ -461,7 +531,7 @@ def admin_overview():
 
 @app.route("/")
 def index():
-    return "Life Diary Bot is running. v3"
+    return "Life Diary Bot is running. v4"
 
 
 if __name__ == "__main__":
