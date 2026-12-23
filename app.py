@@ -1,6 +1,7 @@
 """
 靈感紀錄 LINE Bot
 - 文字/連結/圖片/影片都存進 Postgres (diary_entries)
+- 問答：開頭打「問：」先排進 ask_queue，家裡主機 home_worker.py 用訂閱額度回答後經 /ask/answer 推播（不存成筆記）
 - 被動分析：整則訊息是指令（例如「復盤」「整理今天」「分析這週」）才回覆 AI 復盤
 - 不主動推送（以下排程函式保留未啟用）：APScheduler 每天/每週定時 push 摘要給所有曾互動過的使用者
 """
@@ -37,6 +38,8 @@ db.init_db()
 _WHEN = r"(今天|今日|本日|這週|本週|這周|本周|七天|一週|一周|上週|上周|這個月|本月|三十天|30天)"
 ANALYZE_COMMAND = re.compile(
     rf"^(幫我)?{_WHEN}?(的)?(幫我)?(分析|總結|建議|整理|回顧|復盤|覆盤|富盤|看看|看一下)(一下)?(的)?{_WHEN}?[。！!？?~～ ]*$")
+# 「問：xxx」＝問答，只根據收集過的紀錄回答，不存成筆記
+ASK_COMMAND = re.compile(r"^\s*問\s*[：:]\s*(.*)$", re.DOTALL)
 PERIOD_KEYWORDS = [
     (["今天", "今日", "本日"], 1, "今天"),
     (["這週", "本週", "這周", "本周", "七天", "一週", "一周"], 7, "這週"),
@@ -266,6 +269,14 @@ def handle_text(event):
     if MENU_COMMAND.match(text):
         show_menu(event.reply_token, key)
         return
+
+    m = ASK_COMMAND.match(text)
+    if m:
+        question = m.group(1).strip()
+        if not question:
+            return reply_text(event.reply_token, "「問：」後面接你的問題，例如：問：我上週存的 AI 工具有哪些？")
+        db.add_question(key, question)
+        return reply_text(event.reply_token, "收到，家裡主機查詢中，約 1 分鐘回覆。（家裡電腦沒開機的話，開機後才會回）")
 
     if is_analyze_command(text):
         days, label = detect_period(text)
@@ -512,6 +523,32 @@ def admin_overview():
         abort(403)
     rows = db.get_key_summary()
     return render_template_string(ADMIN_HTML, rows=rows, admin_key=ADMIN_KEY)
+
+
+def _worker_ok() -> bool:
+    k = request.headers.get("X-Admin-Key", "")
+    return ADMIN_KEY != "changeme" and hmac.compare_digest(k, ADMIN_KEY)
+
+
+@app.route("/ask/pending")
+def ask_pending():
+    if not _worker_ok():
+        abort(403)
+    qs = db.pending_questions()
+    for q in qs:
+        q["entries"] = db.get_entries(q["user_id"], 365)
+    return jsonify(qs)
+
+
+@app.route("/ask/answer", methods=["POST"])
+def ask_answer():
+    if not _worker_ok():
+        abort(403)
+    data = request.get_json(force=True) or {}
+    user_id = db.finish_question(int(data.get("id", 0)))
+    if user_id:
+        push_text(user_id, str(data.get("answer", ""))[:4800] or "這題沒有產生回答，請換個問法再問一次。")
+    return jsonify({"ok": bool(user_id)})
 
 
 @app.route("/")

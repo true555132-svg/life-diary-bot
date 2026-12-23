@@ -34,6 +34,16 @@ def init_db():
         cur.execute("ALTER TABLE diary_entries ADD COLUMN IF NOT EXISTS category TEXT DEFAULT ''")
         cur.execute("ALTER TABLE diary_entries ADD COLUMN IF NOT EXISTS title TEXT DEFAULT ''")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_diary_user_time ON diary_entries(user_id, created_at)")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS ask_queue (
+                id          SERIAL PRIMARY KEY,
+                user_id     TEXT NOT NULL,
+                question    TEXT NOT NULL,
+                created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+                status      TEXT NOT NULL DEFAULT 'pending',
+                answered_at TIMESTAMPTZ
+            )
+        """)
         conn.commit()
         cur.close()
         conn.close()
@@ -193,3 +203,21 @@ def get_key_summary():
     cur.close()
     conn.close()
     return [{"key": r[0], "count": r[1], "last_at": r[2].isoformat()} for r in rows]
+
+
+# ── 問答佇列：雲端收問題，家裡主機用訂閱額度回答 ──
+def add_question(user_id: str, question: str):
+    rows = _query("INSERT INTO ask_queue (user_id, question) VALUES (%s,%s) RETURNING id", (user_id, question), write=True)
+    return rows[0][0] if rows else None
+
+
+def pending_questions(limit: int = 5) -> list:
+    rows = _query("SELECT id, user_id, question, created_at FROM ask_queue WHERE status='pending' ORDER BY id LIMIT %s", (limit,))
+    return [{"id": r[0], "user_id": r[1], "question": r[2], "created_at": r[3].isoformat()} for r in rows]
+
+
+def finish_question(qid: int):
+    """回傳 user_id；已處理過或不存在回傳 None（避免重複推播）。"""
+    rows = _query("UPDATE ask_queue SET status='done', answered_at=now() WHERE id=%s AND status='pending' RETURNING user_id",
+                  (qid,), write=True)
+    return rows[0][0] if rows else None
