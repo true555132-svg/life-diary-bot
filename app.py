@@ -2,6 +2,7 @@
 靈感紀錄 LINE Bot
 - 文字/連結/圖片/影片都存進 Postgres (diary_entries)
 - 問答：開頭打「問：」先排進 ask_queue，家裡主機 home_worker.py 用訂閱額度回答後經 /ask/answer 推播（不存成筆記）
+- 派工：老闆打「派：」「進度」「待決」等，見 hq.py；由家裡主機執行，畫面在 /office
 - 被動分析：整則訊息是指令（例如「復盤」「整理今天」「分析這週」）才回覆 AI 復盤
 - 不主動推送（以下排程函式保留未啟用）：APScheduler 每天/每週定時 push 摘要給所有曾互動過的使用者
 """
@@ -17,6 +18,7 @@ from linebot.v3.webhooks import MessageEvent, TextMessageContent, ImageMessageCo
 import db
 import analyzer
 import links
+import hq
 from datetime import datetime, timedelta, timezone
 
 app = Flask(__name__)
@@ -33,6 +35,8 @@ configuration = Configuration(access_token=LINE_CHANNEL_ACCESS_TOKEN)
 handler = WebhookHandler(LINE_CHANNEL_SECRET)
 
 db.init_db()
+hq.init()
+app.register_blueprint(hq.bp)
 
 # 整則訊息是指令才分析；平常聊天提到「建議」「整理」一律照常記錄
 _WHEN = r"(今天|今日|本日|這週|本週|這周|本周|七天|一週|一周|上週|上周|這個月|本月|三十天|30天)"
@@ -147,6 +151,8 @@ def show_list(reply_token: str, key: str, category: str):
 
 @handler.add(PostbackEvent)
 def handle_postback(event):
+    if hq.postback(event, event.postback.data, reply_text):
+        return
     key = get_record_key(event)
     action, _, arg = event.postback.data.partition(":")
     if action == "menu":
@@ -265,6 +271,9 @@ def callback():
 def handle_text(event):
     key = get_record_key(event)
     text = event.message.text.strip()
+
+    if hq.text(event, text, reply_text):  # 老闆本人的派工、進度、待決；其他人照舊
+        return
 
     if MENU_COMMAND.match(text):
         show_menu(event.reply_token, key)
@@ -553,7 +562,7 @@ def ask_answer():
 
 @app.route("/")
 def index():
-    return "Life Diary Bot is running. v5"
+    return "Life Diary Bot is running. v6"
 
 
 if __name__ == "__main__":
