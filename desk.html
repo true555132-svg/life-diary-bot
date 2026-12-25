@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-Hant-TW"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="派工台">
+<title>派工台</title>
+<style>
+:root{--bg:#fbfbfa;--card:#fff;--ink:#1c1d1f;--soft:#666a70;--line:#e6e6e3;--key:#2f5d50;--key-ink:#fff;--go:#1d7a4c;--stop:#b3361b;--wait:#87600a;--tint:#f1f2ef}
+@media(prefers-color-scheme:dark){:root{--bg:#141516;--card:#1c1d1f;--ink:#ecedee;--soft:#9ca1a8;--line:#2d2f32;--key:#7fc4ac;--key-ink:#10201b;--go:#6fd19f;--stop:#ff9478;--wait:#e3b75a;--tint:#232527}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:760px;margin:0 auto;padding:0 16px calc(96px + env(safe-area-inset-bottom))}
+header{max-width:760px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 16px 8px}
+h1{font-size:22px;line-height:1.35;margin:0}h2{font-size:15px;color:var(--soft);font-weight:600;margin:28px 0 8px}h3{font-size:16px;margin:20px 0 4px}
+a{color:var(--key)}p{margin:6px 0}.soft{color:var(--soft);font-size:14px}
+button,.btn{font:inherit;font-weight:600;min-height:44px;padding:9px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+button.key{background:var(--key);border-color:var(--key);color:var(--key-ink)}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--key);outline-offset:2px}
+#nums{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--line);gap:1px;margin-top:12px}
+#nums button{border:0;border-radius:0;display:block;text-align:left;padding:10px 12px;font-weight:400;font-size:13px;color:var(--soft)}#nums b{display:block;font-size:24px;line-height:1.2;color:var(--ink)}
+#nums button[aria-pressed=true]{background:var(--tint)}
+.pcs{display:grid;gap:8px}.pc{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.dot{width:9px;height:9px;border-radius:50%;background:var(--stop);align-self:center}.dot.on{background:var(--go)}
+.list{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow:hidden}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:12px;border-top:1px solid var(--line);color:inherit;text-decoration:none}.row:first-child{border-top:0}
+.row b{font-weight:600}.row p{grid-column:1/3;margin:0;color:var(--soft);font-size:14px}
+.st{font-size:13px;font-weight:600;white-space:nowrap}.go{color:var(--go)}.stop{color:var(--stop)}.wait{color:var(--wait)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.ask{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px;margin-bottom:10px}
+textarea,select{font:inherit;width:100%;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}textarea{min-height:132px;resize:vertical}label{display:block;font-weight:600;margin:14px 0 4px}
+#add{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));min-height:52px;padding:0 22px;box-shadow:0 4px 14px #0003}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:16px 0 8px}.tabs button{border:0;border-radius:0;background:none;color:var(--soft)}.tabs button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 -2px var(--key)}
+#say{position:fixed;left:16px;right:16px;bottom:calc(80px + env(safe-area-inset-bottom));max-width:728px;margin:auto;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:8px}
+table{border-collapse:collapse;font-size:14px;min-width:100%}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--tint)}.scroll{overflow-x:auto;margin:12px 0}
+details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;min-height:28px}dl{margin:8px 0}dt{font-weight:600;font-size:14px;margin-top:8px}dd{margin:0;white-space:pre-wrap;font-size:15px}
+[hidden]{display:none!important}
+</style></head><body>
+<header><h1 id="top">派工台</h1><p id="sub" class="soft">讀取中…</p></header>
+<main id="view"></main>
+<button id="add" class="key" hidden>新增任務</button>
+<p id="say" role="status" hidden></p>
+<script>
+"use strict";
+const $=i=>document.getElementById(i),view=$("view");
+const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p)){if(v==null||v===false)continue;if(a.startsWith("on"))e[a]=v;else if(a==="class")e.className=v;else e.setAttribute(a,v===true?"":v)}e.append(...k.filter(x=>x!=null&&x!==false&&x!==""));return e};
+const AI={claude:"Claude",codex:"Codex"},KIND={analysis:"雙 AI 分析",draft:"一個寫、一個審",solo:"一個 AI",code:"改程式"};
+const LABEL={"等待執行":["待處理","wait"],"已分配":["已分配","go"],"執行中":["執行中","go"],"等待審查":["審查中","go"],"修正中":["修正中","go"],"等待老闆決策":["等你決定","stop"],"已完成":["已完成",""],"執行失敗":["失敗","stop"],"已暫停":["已暫停","wait"],"已取消":["已取消",""]};
+const GOING=["已分配","執行中","等待審查","修正中"];
+let D=null,pick="",timer;
+const toast=t=>{$("say").textContent=t;$("say").hidden=false;clearTimeout(timer);timer=setTimeout(()=>$("say").hidden=true,4500)};
+async function send(b,btn){if(btn)btn.disabled=true;try{const r=await fetch("/desk/do",{method:"POST",headers:{"Content-Type":"application/json","X-HQ":"1"},body:JSON.stringify(b)});if(r.status===401){lock();return false}const j=await r.json();if(j.refused){toast(j.refused);return false}return true}catch{toast("沒有連上，還沒送出。檢查網路後再按一次。");return false}finally{if(btn)btn.disabled=false}}
+function lock(){$("add").hidden=true;$("top").textContent="這支手機還沒綁定";$("sub").textContent="";view.replaceChildren(el("p",{},"在 LINE「AI助手」打「綁定手機」，點它回你的連結就能使用。"))}
+function pair(){const code=location.hash.slice(1);$("top").textContent="綁定這支手機";$("sub").textContent="綁定後可以在這裡派工和核准，180 天內不用再綁。";
+  view.replaceChildren(el("button",{class:"key",onclick:async e=>{e.target.disabled=true;const r=await fetch("/desk/pair",{method:"POST",headers:{"Content-Type":"application/json","X-HQ":"1"},body:JSON.stringify({code})}).catch(()=>null);if(r&&r.ok){location.replace("/desk")}else{e.target.disabled=false;toast(r?"代碼用過了或已過期，回 LINE 再打一次「綁定手機」。":"沒有連上網路，再按一次。")}}},"綁定這支手機"))}
+const badge=t=>{const[a,c]=LABEL[t.status]||[t.status,""];return el("span",{class:"st "+c},a)};
+const row=t=>el("a",{class:"row",href:"#"+t.task_id},el("b",{},`#${t.no} ${t.title||t.objective.slice(0,24)}`),badge(t),el("p",{},[t.project,KIND[t.kind],t.lock_owner&&GOING.includes(t.status)?"在"+pcName(t.lock_owner):"",t.updated_at.slice(5,16)].filter(Boolean).join("・")),t.head&&el("p",{},t.head),t.review_state&&!t.review_state.includes("已審查")&&el("p",{class:"stop"},t.review_state));
+const pcName=i=>(D.machines.find(m=>m.id===i)||{name:i}).name+"電腦";
+const list=(ts,none)=>ts.length?el("div",{class:"list"},...ts.map(row)):el("p",{class:"soft"},none);
+function decide(t,after){const box=el("div",{class:"acts"}),back=()=>{const w=el("textarea",{"aria-label":"怎麼改","placeholder":"要怎麼改？例如：數字用 12 月的，再短一點"}),b=el("button",{class:"key",onclick:async()=>{if(await send({act:"return",id:t.task_id,nonce:t.approval_nonce,note:w.value},b)){toast("已退回，會照你的意見重做。");after()}}},"送出意見");box.replaceChildren(w,b);w.focus()};
+  const ok=el("button",{class:"key",onclick:async()=>{if(await send({act:"approve",id:t.task_id,nonce:t.approval_nonce},ok)){toast("已採用。這只代表同意結論，不會自動改價或下單。");after()}}},"採用");box.append(ok,el("button",{onclick:back},"退回修改"));return box}
+function home(){
+  const T=D.tasks,by=s=>T.filter(t=>s.includes(t.status)),boss=by(["等待老闆決策"]),today=T.filter(t=>t.status==="已完成"&&t.finished_at.slice(0,10)===D.today),used=D.runs.reduce((a,r)=>a+r.n,0);
+  const sets={"等你決定":[...boss],"執行中":by(["已分配","執行中","修正中"]),"審查中":by(["等待審查"]),"待處理":by(["等待執行","已暫停"]),"今天完成":today,"失敗":by(["執行失敗"])};
+  $("top").textContent=D.hold?"已暫停派工":boss.length+D.ask.length?`${boss.length+D.ask.length} 件等你決定`:"沒有等你的事";
+  $("sub").textContent=`今天用了 ${used} 次 AI（${D.runs.map(r=>`${AI[r.agent]} ${r.n}`).join("、")||"還沒開始"}）・API 費用 0 元，都用訂閱額度`;
+  $("add").hidden=false;
+  const nums=el("div",{id:"nums"},...Object.entries(sets).map(([k,v])=>el("button",{"aria-pressed":pick===k?"true":"false",onclick:()=>{pick=pick===k?"":k;home()}},el("b",{},String(v.length+(k==="等你決定"?D.ask.length:0))),k)));
+  const pcs=el("div",{class:"pcs"},...D.machines.map(m=>{const on=m.enabled&&m.ago<60,i=m.info||{},doing=(i.doing||[]).join("、");return el("div",{class:"pc"},el("span",{class:"dot"+(on?" on":"")}),el("b",{},m.name+"電腦"),el("span",{class:"soft"},on?`在線・Claude ${i.claude||"未知"}・Codex ${i.codex||"未知"}${i.codex_used!=null?`（用了 ${Math.round(i.codex_used)}%）`:""}`:m.ago>1e8?"還沒報到過":`離線，最後報到 ${m.ago<5400?Math.round(m.ago/60)+" 分鐘":Math.round(m.ago/3600)+" 小時"}前`),on&&el("span",{class:"soft"},doing||i.note))}));
+  const stop=el("button",{onclick:async()=>{if(await send({act:D.hold?"go":"hold"},stop)){toast(D.hold?"繼續派工。":"兩台都停手，進行中的步驟做完就停。");load()}}},D.hold?"繼續派工":"全部暫停");
+  const out=[nums];
+  if(pick)out.push(el("h2",{},pick),list(sets[pick],"沒有。"));
+  if(!pick||pick==="等你決定"){if(D.ask.length+boss.length)out.push(el("h2",{},"等你決定"));
+    out.push(...boss.map(t=>el("div",{class:"ask"},el("a",{href:"#"+t.task_id},`#${t.no} ${t.title||t.objective.slice(0,24)}`),t.head&&el("p",{},t.head),t.review_state&&!t.review_state.includes("已審查")&&el("p",{class:"stop"},t.review_state),t.disputes?el("p",{class:"soft"},`兩個 AI 有 ${t.disputes} 點沒共識`):null,decide(t,load))),
+      ...D.ask.map(a=>el("div",{class:"ask"},el("b",{},`${a.project}｜${a.title}`),el("p",{class:"soft"},a.why),a.advise&&el("p",{},"建議："+a.advise),el("div",{class:"acts"},...a.options.map((o,n)=>{const b=el("button",{onclick:async()=>{if(await send({act:"answer",id:a.id,n},b)){D.ask=D.ask.filter(x=>x!==a);home();toast("記下了。")}}},o);return b})))))}
+  if(!pick){const going=T.filter(t=>GOING.includes(t.status));out.push(el("h2",{},"正在做"),list(going,D.inbox.length?`有 ${D.inbox.length} 件剛送出，等電腦接手。`:"目前沒有。"));
+    if(sets["待處理"].length)out.push(el("h2",{},"排隊"),list(sets["待處理"]));
+    if(sets["失敗"].length)out.push(el("h2",{},"失敗"),list(sets["失敗"]));
+    out.push(el("h2",{},"電腦"),pcs,el("div",{class:"acts"},stop));
+    if(D.ops.length)out.push(el("h2",{},"結果不明，要查核"),el("div",{class:"list"},...D.ops.map(o=>el("div",{class:"row"},el("b",{},o.detail||o.op_key),el("span",{class:"st stop"},"未確認"),el("p",{},`${o.at} 在${pcName(o.machine)}開始，沒有收到結果，所以不會自動重做`)))));
+    out.push(el("h2",{},"各品牌"),el("div",{class:"list"},...D.brands.map(b=>el("div",{class:"row"},el("b",{},b.project),el("span",{class:"soft"},`完成 ${b.done}／${b.total}`+(b.going?`・${b.going} 件進行中`:""))))),el("h2",{},"最近完成"),list(by(["已完成","已取消"]).slice(0,15),"還沒有。"))}
+  view.replaceChildren(...out)}
+function form(text){$("add").hidden=true;$("top").textContent="新增任務";$("sub").textContent="寫要什麼結果就好，電腦會自己找資料。";
+  const w=el("textarea",{id:"t",placeholder:"例如：分析最近濾呼吸濾網下降原因"});w.value=text||localStorage.draft||"";w.oninput=()=>localStorage.draft=w.value;
+  const ai=el("select",{id:"a"},...[["","自動分工"],["claude","Claude 做，Codex 審"],["codex","Codex 做，Claude 審"],["both","兩個各自分析再互審（額度最多）"],["solo","一個 AI 做就好（最省）"]].map(([v,t])=>el("option",{value:v},t))),pr=el("select",{id:"p"},...[["1","急"],["3","一般"],["7","不急"]].map(([v,t])=>el("option",{value:v,selected:v==="3"},t)));
+  const eid=crypto.randomUUID(),SR=window.SpeechRecognition||window.webkitSpeechRecognition,go=el("button",{class:"key",onclick:async()=>{if(await send({act:"new",text:w.value,ai:ai.value,priority:+pr.value,eid},go)){localStorage.removeItem("draft");toast("收到，電腦接手後會出現在清單。");location.hash=""}}},"送出");
+  const mic=SR&&el("button",{onclick:()=>{const r=new SR();r.lang="zh-TW";mic.disabled=true;mic.textContent="請說…";r.onresult=e=>{w.value+=(w.value?"\n":"")+e.results[0][0].transcript;w.oninput()};r.onerror=()=>toast("沒聽到。可以改用鍵盤上的麥克風。");r.onend=()=>{mic.disabled=false;mic.textContent="用說的"};r.start()}},"用說的");
+  view.replaceChildren(el("label",{for:"t"},"要做什麼"),w,mic?el("div",{class:"acts"},mic):el("p",{class:"soft"},"要用說的，按鍵盤上的麥克風。"),el("label",{for:"a"},"誰做"),ai,el("label",{for:"p"},"急不急"),pr,el("div",{class:"acts"},go,el("a",{class:"btn",href:"#"},"取消")));if(!text)w.focus()}
+function rich(node,text){text.split(/(\*\*[^*]+\*\*)/).forEach(p=>node.append(p.startsWith("**")&&p.length>4?el("b",{},p.slice(2,-2)):p.replace(/`/g,"")));return node}
+function md(text){const out=[];let list=null,table=null;for(const raw of text.split("\n")){const s=raw.trim();let m;
+  if(/^\|.*\|$/.test(s)){if(/^\|[\s:|-]+\|$/.test(s))continue;const first=!table;if(first){table=el("table");out.push(el("div",{class:"scroll"},table))}const tr=el("tr");s.slice(1,-1).split("|").forEach(x=>tr.append(rich(el(first?"th":"td"),x.trim())));table.append(tr);list=null;continue}table=null;
+  if(m=s.match(/^(?:[-*•]|\d+[.、)])\s+(.*)/)){if(!list){list=el("ul");out.push(list)}list.append(rich(el("li"),m[1]));continue}if(!s||/^-{3,}$/.test(s)){if(s)list=null;continue}list=null;
+  if(m=s.match(/^(#{1,4})\s+(.*)/)){out.push(rich(el("h3"),m[2]));continue}out.push(rich(el("p"),s))}return out}
+const NAME={summary:"說明",headline:"結論",points:"重點",body:"成品",limits:"資料限制",handled:"對審查意見的處理",findings:"發現",verdict:"判定",verdicts:"逐項判定",missed:"漏掉的重點",replies:"回應",recommendation:"建議",agreed:"共識",decisions:"要決定",next_step:"下一步",files:"改了哪些檔",weak_points:"弱點",claim:"主張",number:"數字",evidence:"依據",confidence:"信心",reason:"理由",counter_number:"對方算出的數字",problem:"問題",example:"正確應為",severity:"嚴重度",action:"處理",file:"出處",code:"結束代碼",log:"輸出"};
+const flat=v=>Array.isArray(v)?v.map(x=>"・"+flat(x)).join("\n"):v&&typeof v==="object"?Object.entries(v).filter(([k,x])=>k!=="id"&&x!==""&&!(Array.isArray(x)&&!x.length)).map(([k,x])=>`${NAME[k]||k}：${flat(x)}`).join("\n　"):String(v);
+function talk(s){let o;try{o=JSON.parse(s.output)}catch{o=null}const who=AI[s.agent]||"測試程式",name=s.name.replace(/^r\d+:/,"").replace(/-(claude|codex)$/,"");
+  return el("details",{},el("summary",{},el("b",{},who),` ${name}`,el("span",{class:"soft"},`　${s.at.slice(5,16)}・${Math.round(s.seconds)} 秒${s.ok?"":"・失敗"}`)),o?el("dl",{},...Object.entries(o).filter(([,v])=>v!==""&&!(Array.isArray(v)&&!v.length)).flatMap(([k,v])=>[el("dt",{},NAME[k]||k),el("dd",{},flat(v))])):el("p",{},s.error||s.output))}
+async function detail(id){$("add").hidden=true;const back=el("a",{class:"btn",href:"#"},"回清單");let r,j;
+  try{r=await fetch("/desk/task/"+id);if(r.status===401)return lock();j=await r.json()}catch{view.replaceChildren(back,el("p",{},"沒有連上，檢查網路後重新整理。"));return}
+  if(j.refused){view.replaceChildren(back,el("p",{},"這件還沒搬上中央，或編號不對。"));return}
+  if(!D)await load(true);const t=j.task,again=()=>detail(id);$("top").textContent=`#${t.no} ${t.title||"任務"}`;$("sub").textContent=[LABEL[t.status]?.[0]||t.status,t.project,KIND[t.kind],`${AI[t.assigned_agent]} 做${t.kind==="solo"?"":`、${AI[t.review_agent]} 審`}`,t.lock_owner&&D?pcName(t.lock_owner):""].filter(Boolean).join("・");
+  const act=(a,label,done)=>{const b=el("button",{onclick:async()=>{if(await send({act:a,id},b)){toast(done);again()}}},label);return b},acts=el("div",{class:"acts"},back);
+  if(["等待執行",...GOING].includes(t.status))acts.append(act("pause","暫停","已暫停。"));if(["已暫停","執行失敗"].includes(t.status))acts.append(act("resume",t.status==="執行失敗"?"重新執行":"繼續","放回排隊了。"));if(!["已完成","已取消"].includes(t.status)){acts.append(act("cancel","取消任務","已取消。"));
+    const pr=el("select",{"aria-label":"優先級",style:"width:auto",onchange:async()=>{if(await send({act:"priority",id,priority:+pr.value}))toast("優先級改好了。")}},...[[1,"急"],[3,"一般"],[5,"一般偏後"],[7,"不急"]].map(([v,x])=>el("option",{value:v,selected:v===t.priority},x)));acts.append(pr)}
+  const body=el("div"),tabs=el("div",{class:"tabs",role:"tablist"}),panes={"報告":()=>[t.error&&el("p",{class:"stop"},"失敗原因："+t.error),...(j.report?md(j.report):[t.head?el("p",{},t.head):el("p",{class:"soft"},"還沒有報告。"),el("h3",{},"交代的內容"),el("p",{},t.objective)])].filter(Boolean),"AI 討論":()=>j.steps.length?j.steps.map(talk):[el("p",{class:"soft"},"還沒開始。")],"紀錄":()=>j.events.map(e=>el("p",{},el("span",{class:"soft"},e.at.slice(5,16)+"　"),`${D?.machines.some(m=>m.id===e.who)?pcName(e.who):e.who}：${e.act}`,e.detail&&e.act!=="建立"?`（${e.detail}）`:""))};
+  const tab=k=>{[...tabs.children].forEach(b=>b.setAttribute("aria-selected",b.textContent===k));body.replaceChildren(...panes[k]())};Object.keys(panes).forEach(k=>tabs.append(el("button",{role:"tab",onclick:()=>tab(k)},k)));
+  view.replaceChildren(acts,...(t.status==="等待老闆決策"?[decide(t,again)]:[]),tabs,body);tab("報告");scrollTo(0,0)}
+async function load(quiet){if(document.hidden)return;try{const r=await fetch("/desk/data");if(r.status===401)return lock();D=await r.json();if(!quiet&&!location.hash.slice(1)&&!(document.activeElement&&document.activeElement.tagName==="TEXTAREA"))home()}catch{if(!quiet)$("sub").textContent="連不上網路，畫面不是最新的。"}}
+function route(){const h=location.hash.slice(1);if(location.pathname==="/desk/pair")return pair();if(/^T[\w-]+$/.test(h))return detail(h);if(h.startsWith("new"))return form(new URLSearchParams(h.split("?")[1]||"").get("t"));if(D)home();load()}
+$("add").onclick=()=>location.hash="new";addEventListener("hashchange",route);document.addEventListener("visibilitychange",()=>load());route();setInterval(()=>load(),10000);
+</script></body></html>

@@ -44,6 +44,12 @@ def queue(event, kind: str, body: str) -> None:
               (event.webhook_event_id, event.source.user_id, kind, body[:2000], time.time()), write=True)
 
 
+def queue_web(kind: str, body: str) -> None:
+    """綁定過的手機網頁送來的指令；身分由 fleet.device 驗過。同一題重按只收一次。"""
+    db._query("INSERT INTO hq_commands (event_id,user_id,kind,body,created) VALUES (%s,%s,%s,%s,%s) ON CONFLICT (event_id) DO NOTHING RETURNING id",
+              ("web:" + body, (get("state")[0] or {}).get("owner", ""), kind, body[:2000], time.time()), write=True)
+
+
 # ── LINE ──
 def is_boss(event, state) -> bool:
     uid = getattr(event.source, "user_id", None) or ""
@@ -85,7 +91,7 @@ def pending(state, at) -> tuple:
 def text(event, msg: str, reply) -> bool:
     """是派工相關的指令就處理並回 True；不是就回 False，照舊存成筆記。"""
     word, m = msg.strip(), None
-    exact = {"進度": "status", "辦公室": "status", "待決": "ask", "要決定": "ask", "暫停派工": "pause", "繼續派工": "resume", "派": "help", "派工": "help", "派：": "help", "派:": "help"}.get(word)
+    exact = {"進度": "status", "辦公室": "status", "待決": "ask", "要決定": "ask", "暫停派工": "pause", "繼續派工": "resume", "綁定手機": "pair", "解除手機": "unpair", "派": "help", "派工": "help", "派：": "help", "派:": "help"}.get(word)
     if not exact:
         m = next(((k, r.match(word)) for k, r in (("task", TASK), ("fix", FIX), ("no", NUMBER)) if r.match(word)), None)
         if not m:
@@ -96,6 +102,9 @@ def text(event, msg: str, reply) -> bool:
     say, late = lambda t, b=(): reply(event.reply_token, t, list(b) or [("看進度", "hq:status"), ("待決", "hq:ask")]), offline(at)
     if exact == "help":
         say(HELP)
+    elif exact in ("pair", "unpair"):
+        import fleet
+        say(fleet.pair_text() if exact == "pair" else (fleet.unpair() or "所有手機都已解除綁定。"))
     elif exact == "status":
         say(status(state, at))
     elif exact == "ask":
@@ -142,7 +151,8 @@ def postback(event, data: str, reply) -> bool:
 
 
 def status(state, at) -> str:
-    return f"{state['text']}\n\n{clock(at)} 更新{offline(at)}\n辦公室畫面：\n{link()}"
+    import fleet
+    return f"{fleet.summary() or state['text']}\n\n{clock(at)} 更新{offline(at)}\n辦公室畫面：\n{link()}\n操作台（要先打「綁定手機」）：\n{BASE_URL}/desk"
 
 
 # ── 簽章連結 ──

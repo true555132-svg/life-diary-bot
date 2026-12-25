@@ -19,6 +19,7 @@ import db
 import analyzer
 import links
 import hq
+import fleet
 from datetime import datetime, timedelta, timezone
 
 app = Flask(__name__)
@@ -37,6 +38,8 @@ handler = WebhookHandler(LINE_CHANNEL_SECRET)
 db.init_db()
 hq.init()
 app.register_blueprint(hq.bp)
+fleet.init()
+app.register_blueprint(fleet.bp)
 
 # 整則訊息是指令才分析；平常聊天提到「建議」「整理」一律照常記錄
 _WHEN = r"(今天|今日|本日|這週|本週|這周|本周|七天|一週|一周|上週|上周|這個月|本月|三十天|30天)"
