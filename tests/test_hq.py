@@ -129,3 +129,35 @@ def test_doc_and_admin_key(web):
     page, _, i = url.split(".com")[1].partition("#")
     assert web.get(page.replace("/office?", f"/office/doc/{i}?")).get_json()["body"] == "# 標題"
     assert web.get(f"/office/doc/{i}").status_code == 403
+
+
+def test_answer_after_clarify_joins_task(web):
+    sync(web, state=STATE)
+    hq.put("clarify", {"body": "LINE 操作改好用", "question": "是客服收件匣還是 AI助手？"})
+    line(web, "對，AI助手")
+    got = sync(web)["commands"]
+    assert [c["kind"] for c in got] == ["task"]
+    assert "LINE 操作改好用" in got[0]["body"] and "老闆回答：對，AI助手" in got[0]["body"]
+    assert "接著處理" in web.said[-1][0]
+    line(web, "這句是普通筆記")  # 只接一次
+    assert "已存到" in web.said[-1][0]
+
+
+def test_clarify_expires_and_others_ignored(web):
+    sync(web, state=STATE)
+    hq.put("clarify", {"body": "b", "question": "q"})
+    line(web, "我是別人", user="U" + "c" * 32)
+    assert "已存到" in web.said[-1][0]
+    db._query("UPDATE hq_state SET at=%s WHERE k='clarify'", (time.time() - 3600,), write=True)
+    line(web, "太晚了")
+    assert "已存到" in web.said[-1][0] and sync(web)["commands"] == []
+
+
+def test_chat_only_for_boss(web):
+    db._query("CREATE TABLE ask_queue (id INTEGER PRIMARY KEY, user_id TEXT, question TEXT, created_at TEXT, status TEXT DEFAULT 'pending', answered_at TEXT, kind TEXT DEFAULT 'ask', answer TEXT DEFAULT '')", (), write=True)
+    sync(web, state=STATE)
+    line(web, "聊：業績掉了先看哪")
+    assert "馬上回你" in web.said[-1][0]
+    assert db._query("SELECT kind, question FROM ask_queue", ()) == [("chat", "業績掉了先看哪")]
+    line(web, "聊：我是別人", user="U" + "c" * 32)
+    assert "已存到" in web.said[-1][0]

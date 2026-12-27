@@ -44,6 +44,8 @@ def init_db():
                 answered_at TIMESTAMPTZ
             )
         """)
+        cur.execute("ALTER TABLE ask_queue ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'ask'")
+        cur.execute("ALTER TABLE ask_queue ADD COLUMN IF NOT EXISTS answer TEXT DEFAULT ''")
         conn.commit()
         cur.close()
         conn.close()
@@ -206,18 +208,26 @@ def get_key_summary():
 
 
 # ── 問答佇列：雲端收問題，家裡主機用訂閱額度回答 ──
-def add_question(user_id: str, question: str):
-    rows = _query("INSERT INTO ask_queue (user_id, question) VALUES (%s,%s) RETURNING id", (user_id, question), write=True)
+def add_question(user_id: str, question: str, kind: str = "ask"):
+    """kind：ask＝從筆記找答案；chat＝即時對話（只開給老闆）。"""
+    rows = _query("INSERT INTO ask_queue (user_id, question, kind) VALUES (%s,%s,%s) RETURNING id", (user_id, question, kind), write=True)
     return rows[0][0] if rows else None
 
 
 def pending_questions(limit: int = 5) -> list:
-    rows = _query("SELECT id, user_id, question, created_at FROM ask_queue WHERE status='pending' ORDER BY id LIMIT %s", (limit,))
-    return [{"id": r[0], "user_id": r[1], "question": r[2], "created_at": r[3].isoformat()} for r in rows]
+    rows = _query("SELECT id, user_id, question, created_at, kind FROM ask_queue WHERE status='pending' ORDER BY id LIMIT %s", (limit,))
+    return [{"id": r[0], "user_id": r[1], "question": r[2], "created_at": r[3].isoformat(), "kind": r[4]} for r in rows]
 
 
-def finish_question(qid: int):
+def chat_history(user_id: str, before_id: int, hours: int = 3, limit: int = 8) -> list:
+    """「聊：」最近幾輪對話，讓家裡主機接得上前面在講什麼。"""
+    rows = _query("SELECT question, answer FROM ask_queue WHERE user_id=%s AND kind='chat' AND status='done' AND id<%s "
+                  "AND created_at >= now() - make_interval(hours => %s) ORDER BY id DESC LIMIT %s", (user_id, before_id, hours, limit))
+    return [{"q": r[0], "a": r[1] or ""} for r in reversed(rows)]
+
+
+def finish_question(qid: int, answer: str = ""):
     """回傳 user_id；已處理過或不存在回傳 None（避免重複推播）。"""
-    rows = _query("UPDATE ask_queue SET status='done', answered_at=now() WHERE id=%s AND status='pending' RETURNING user_id",
-                  (qid,), write=True)
+    rows = _query("UPDATE ask_queue SET status='done', answered_at=now(), answer=%s WHERE id=%s AND status='pending' RETURNING user_id",
+                  (answer[:4800], qid), write=True)
     return rows[0][0] if rows else None

@@ -88,6 +88,20 @@ def pending(state, at) -> tuple:
     return "\n".join(x for x in lines if x is not None).strip() + offline(at), buttons
 
 
+CLARIFY_MIN = 30  # 分鐘；AI 反問後，這段時間內老闆的下一句話當作回答
+
+
+def followup(event, msg: str, reply) -> bool:
+    """派工被 AI 反問後，老闆直接回的話（不用再打「派：」）接回那件；回 True 表示已處理、不存成筆記。"""
+    c, at = get("clarify")
+    if not c or time.time() - at > CLARIFY_MIN * 60 or not is_boss(event, get("state")[0]):
+        return False
+    db._query("DELETE FROM hq_state WHERE k='clarify' RETURNING k", (), write=True)
+    queue(event, "task", f"{c['body']}\n\n（你先前問老闆：{c['question']}）\n老闆回答：{msg}"[:2000])
+    reply(event.reply_token, f"收到，當作回答上一件：「{c['body'][:30]}」，接著處理，做好會回報。", [("看進度", "hq:status")])
+    return True
+
+
 def text(event, msg: str, reply) -> bool:
     """是派工相關的指令就處理並回 True；不是就回 False，照舊存成筆記。"""
     word, m = msg.strip(), None
@@ -113,6 +127,7 @@ def text(event, msg: str, reply) -> bool:
         queue(event, exact, word)
         say(("好，先停手，進行中的也會暫停。要恢復打「繼續派工」。" if exact == "pause" else "好，繼續做。") + late)
     elif m[0] == "task":
+        db._query("DELETE FROM hq_state WHERE k='clarify' RETURNING k", (), write=True)  # 新交代一件，舊的反問就不接了
         queue(event, "task", m[1].group(1).strip())
         say("收到，交給家裡的電腦了。做好會回報；看不懂或做不到也會跟你說。" + late)
     elif m[0] == "fix":

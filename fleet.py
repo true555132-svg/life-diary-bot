@@ -318,12 +318,19 @@ def doc(c, m, task_id, body):
     return True
 
 
+def clarify(c, m, body, question):
+    """派工看不懂、反問老闆；老闆下一句話由 hq.followup 接回。"""
+    c.execute("insert into hq_state(k,v,at) values('clarify',%s,%s) on conflict(k) do update set v=excluded.v, at=excluded.at",
+              (json.dumps({"body": str(body)[:1500], "question": str(question)[:400]}, ensure_ascii=False), time.time()))
+    return True
+
+
 def hold(c, m, on):
     c.execute("insert into hq_state(k,v,at) values('hold',%s,%s) on conflict(k) do update set v=excluded.v, at=excluded.at", (json.dumps(bool(on)), time.time()))
     return bool(on)
 
 
-CALLS = {f.__name__: f for f in (get, listing, add, claim, beat, update, control, step, save_step, runs, events, first_time, op_begin, op_end, hello, hold, doc)}
+CALLS = {f.__name__: f for f in (get, listing, add, claim, beat, update, control, step, save_step, runs, events, first_time, op_begin, op_end, hello, hold, doc, clarify)}
 
 
 def machine() -> str:

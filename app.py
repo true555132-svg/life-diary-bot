@@ -1,6 +1,7 @@
 """
 靈感紀錄 LINE Bot
 - 文字/連結/圖片/影片都存進 Postgres (diary_entries)
+- 聊天：老闆打「聊：」即時對話（同一佇列 kind=chat，帶最近幾輪）；被派工反問後下一句直接接回（hq.followup）
 - 問答：開頭打「問：」先排進 ask_queue，家裡主機 home_worker.py 用訂閱額度回答後經 /ask/answer 推播（不存成筆記）
 - 派工：老闆打「派：」「進度」「待決」等，見 hq.py；由家裡主機執行，畫面在 /office
 - 被動分析：整則訊息是指令（例如「復盤」「整理今天」「分析這週」）才回覆 AI 復盤
@@ -45,6 +46,8 @@ app.register_blueprint(fleet.bp)
 _WHEN = r"(今天|今日|本日|這週|本週|這周|本周|七天|一週|一周|上週|上周|這個月|本月|三十天|30天)"
 ANALYZE_COMMAND = re.compile(
     rf"^(幫我)?{_WHEN}?(的)?(幫我)?(分析|總結|建議|整理|回顧|復盤|覆盤|富盤|看看|看一下)(一下)?(的)?{_WHEN}?[。！!？?~～ ]*$")
+# 「聊：xxx」＝即時對話，家裡主機用訂閱額度回，記得前幾句；只開給老闆
+CHAT_COMMAND = re.compile(r"^\s*聊(?:\s*[：:]|\s+|$)\s*(.*)$", re.DOTALL)
 # 「問：xxx」＝問答，只根據收集過的紀錄回答，不存成筆記
 ASK_COMMAND = re.compile(r"^\s*問(?:\s*[：:]|\s+|$)\s*(.*)$", re.DOTALL)  # 問：xxx／問 xxx／單打「問」
 PERIOD_KEYWORDS = [
@@ -290,11 +293,22 @@ def handle_text(event):
         db.add_question(key, question)
         return reply_text(event.reply_token, "收到，家裡主機查詢中，約 1 分鐘回覆。（家裡電腦沒開機的話，開機後才會回）")
 
+    m = CHAT_COMMAND.match(text)
+    if m and hq.is_boss(event, hq.get("state")[0]):
+        said = m.group(1).strip()
+        if not said:
+            return reply_text(event.reply_token, "「聊：」後面直接打你想講的，例如：聊：濾網業績掉了，你覺得先看哪裡？\n我會記得前面幾句，接著聊也要打「聊」。")
+        db.add_question(key, said, kind="chat")
+        return reply_text(event.reply_token, "收到，想一下馬上回你（約 10～30 秒）。" + hq.offline(hq.get("state")[1]))
+
     if is_analyze_command(text):
         days, label = detect_period(text)
         entries = enrich_entries(db.get_entries(key, days))
         summary = analyzer.analyze(entries, label)
         reply_text(event.reply_token, summary)
+        return
+
+    if hq.followup(event, text, reply_text):  # 剛被 AI 反問，這句當作回答，接回那件派工
         return
 
     sender = get_sender_name(event)
@@ -548,7 +562,11 @@ def ask_pending():
         abort(403)
     qs = db.pending_questions()
     for q in qs:
-        q["entries"] = db.get_entries(q["user_id"], 365)
+        if q["kind"] == "chat":
+            q["history"] = db.chat_history(q["user_id"], q["id"])
+            q["entries"] = db.get_entries(q["user_id"], 14)
+        else:
+            q["entries"] = db.get_entries(q["user_id"], 365)
     return jsonify(qs)
 
 
@@ -557,9 +575,10 @@ def ask_answer():
     if not _worker_ok():
         abort(403)
     data = request.get_json(force=True) or {}
-    user_id = db.finish_question(int(data.get("id", 0)))
+    text = str(data.get("answer", ""))[:4800] or "這題沒有產生回答，請換個問法再問一次。"
+    user_id = db.finish_question(int(data.get("id", 0)), text)
     if user_id:
-        push_text(user_id, str(data.get("answer", ""))[:4800] or "這題沒有產生回答，請換個問法再問一次。")
+        push_text(user_id, text)
     return jsonify({"ok": bool(user_id)})
 
 
