@@ -589,3 +589,30 @@ def summary() -> str:
     up = "、".join(f"{m['name']}{'在線' if m['ago'] < AWAY else '離線'}" for m in ms)
     return "\n".join((["目前已暫停，打「繼續派工」恢復"] if stop else []) + [up, f"進行中 {sum(n.get(s, 0) for s in ACTIVE)}｜排隊 {n.get(WAIT, 0)}｜等你決定 {n.get(BOSS, 0)}｜失敗 {n.get(FAIL, 0)}"]
                      + [f"#{t['no']} {t['title'] or t['objective'][:18]}（{t['status']}）" for t in top])
+
+
+# Owner-only sourcing dashboard. Separate read-only credential, never a worker/device key.
+@bp.route("/desk/sourcing-feed", methods=["GET"])
+def sourcing_feed():
+    supplied = request.headers.get("Authorization", "")
+    if not supplied.startswith("Bearer ") or not hmac.compare_digest(
+        sha(supplied[7:]), "610e38ff61b00deb6e9a07f9ad8207bda3fb5cffe875f60904160775142c7ed2"
+    ):
+        abort(401)
+    with tx() as c:
+        c.execute("set transaction read only")
+        c.execute("set local statement_timeout='5s'")
+        machines = rows(c, f"""select id,name,is_primary,enabled,
+            round(({CLOCK}-seen)::numeric)::bigint as ago from hq_machines
+            where enabled order by is_primary desc,name""")
+        tasks = rows(c, f"""select t.no,t.project,left(t.title,120) as title,t.status,
+            t.assigned_agent,t.review_agent,t.updated_at, t.lock_owner,t.pin,
+            t.lock_until>{CLOCK} as leased,
+            case when t.heartbeat>0 then round(({CLOCK}-t.heartbeat)::numeric)::bigint end as ago,
+            s.name as last_step,s.agent as last_agent,s.machine as last_machine,s.at as last_at,s.ok as last_ok
+            from hq_tasks t left join lateral
+            (select name,agent,machine,at,ok from hq_steps where task_id=t.task_id order by at desc limit 1) s on true
+            order by case when status=any(%s) then 0 when status=%s then 1 else 2 end, t.updated_at desc,t.no desc limit 100""",(list(ACTIVE),WAIT))
+        pending = one(c, "select count(*) as n from hq_commands where kind='task' and status='pending'")["n"]
+        paused = held(c)
+    return jsonify(at=now(), machines=machines, tasks=tasks, pending=pending, paused=paused)
