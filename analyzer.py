@@ -1,13 +1,25 @@
 """Claude 分析層 - 把生活紀錄轉成摘要與建議"""
 import os, json, re, base64, urllib.request
-import anthropic
+from types import SimpleNamespace as _NS
+import home_ai
 
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+ANTHROPIC_API_KEY = home_ai.key("ANTHROPIC_API_KEY")
 ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL", "claude-sonnet-4-6")
 
 TAG_OPTIONS = ["心情", "工作", "健康", "人際", "學習", "休閒", "其他"]
 
-_client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
+
+def _create(timeout=60, **body):
+    """和 anthropic 的 client.messages.create 同形狀；預設交給家裡主機用帳號額度跑，家裡沒開會丟例外（呼叫端都有接）。"""
+    if home_ai.use_api():
+        import anthropic
+        return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY).messages.create(timeout=timeout, **body)
+    r = home_ai.claude(body, timeout)
+    return _NS(content=[_NS(text=c["text"]) for c in r["content"]])
+
+
+_client = _NS(messages=_NS(create=_create)) if ANTHROPIC_API_KEY else None
+home_ai.MIN_WAIT["claude"] = 20   # LINE 要在一分鐘內回覆，不能等太久
 
 CATEGORIES = ["靈感", "AI與工具", "商品與市場", "官網與行銷", "待辦", "其他"]
 COMPANY = "使用者經營電商（空氣清淨機濾網與耗材、五金、燈具、家具）"

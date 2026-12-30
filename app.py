@@ -18,6 +18,7 @@ from linebot.v3.webhooks import MessageEvent, TextMessageContent, ImageMessageCo
 
 import db
 import analyzer
+import home_ai
 import links
 import hq
 import fleet
@@ -41,6 +42,7 @@ hq.init()
 app.register_blueprint(hq.bp)
 fleet.init()
 app.register_blueprint(fleet.bp)
+app.register_blueprint(home_ai.make_blueprint(lambda: _worker_ok()))   # 分類、復盤交給家裡主機用帳號額度跑
 
 # 整則訊息是指令才分析；平常聊天提到「建議」「整理」一律照常記錄
 _WHEN = r"(今天|今日|本日|這週|本週|這周|本周|七天|一週|一周|上週|上周|這個月|本月|三十天|30天)"
